@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Uzay Gemisi Koordinat Savaşı: dokunmatik tahtalar için iki kişilik kartezyen düzlem oyunu"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/ortancasamuray/uzaygemisi"
 
 [[bin]]
 name = "uzaygemisi"
