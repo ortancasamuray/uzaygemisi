@@ -40,4 +40,5 @@ Tasarım, durum makinesi, modüller ve kurallar: [TASARIM.md](TASARIM.md).
 
 ## Lisans
 
-İsteğe bağlı olarak [MIT](LICENSE-MIT) ya da [Apache 2.0](LICENSE-APACHE).
+[GNU Genel Kamu Lisansı 3.0](LICENSE) ya da (isteğe bağlı olarak) daha sonraki bir sürümü
+(GPL-3.0-or-later).
