@@ -4,16 +4,18 @@
 //!
 //! | Bölge | y | İçerik |
 //! |---|---|---|
-//! | Üst radar paneli (%18) | 0–194 | gemi + puan, **Hedef Koordinat Kartı**; ortada ortak süre ve MENÜ |
-//! | Koordinat düzlemi (%82) | 194–1080 | tam sayı ızgarası, X/Y eksenleri, 0 noktası, nişangah, lazer |
+//! | Üst radar paneli (%18) | 0–194 | gemi + puan, **Düşman Filosu kartı**; ortada ortak süre |
+//! | Koordinat düzlemi (%82) | 194–1080 | tam sayı ızgarası, X/Y eksenleri, 0 noktası, atış izleri, batan gemiler, nişangah, koordinat sorusu; altta ortada MENÜ |
 //!
-//! Durağan sahne (zemin, ızgara, panel, kart) `Canvas::layer` ile önbellekte
-//! tutulur; her karede yalnız nişangah, lazer, patlama, süre ve iletiler çizilir.
+//! Durağan sahne (zemin, ızgara, panel, kart, atış izleri, batan gemiler)
+//! `Canvas::layer` ile önbellekte tutulur; her karede yalnız nişangah, soru
+//! kutusu, lazer, patlama, süre ve iletiler çizilir.
 
 use std::f32::consts::TAU;
 
 use crate::canvas::{hex, hexa, mix, v2, Align, Canvas, V2};
-use crate::cartesian::{fmt_p, Difficulty, Plane, Task};
+use crate::cartesian::{fmt_p, Difficulty, Plane, P};
+use crate::fleet::{Outcome, Ship};
 use crate::game::{Game, Player, State, COUNTDOWN, LASER, LOCK, OVER_LOCK, P_COLORS, P_NAMES, SHOT_LIFE};
 
 pub const W: f32 = 1920.0;
@@ -86,7 +88,29 @@ pub fn plane(p: usize, d: Difficulty) -> Plane {
     Plane::fit(x, TOP_H + 16.0, PLANE_W, H - TOP_H - 26.0, min, max)
 }
 
-/// Üst panel yerleşimi (2. oyuncuda aynalı): (puan kutusu, hedef kartı).
+/// Koordinat sorusu kutusu ve şık düğmeleri. Kutu nişan noktasının üstünde
+/// (yer yoksa altında) durur, oyuncunun düzleminin içinde kalır.
+pub fn pick_layout(p: usize, d: Difficulty, at: P, n: usize) -> (Rect, Vec<Rect>) {
+    const PAD: f32 = 16.0;
+    const TITLE: f32 = 46.0;
+    const GAP: f32 = 12.0;
+    const BH: f32 = 96.0;
+    let bw = if n >= 4 { 170.0 } else { 196.0 };
+    let w = n as f32 * bw + (n.max(1) - 1) as f32 * GAP + 2.0 * PAD;
+    let h = PAD + TITLE + BH + PAD;
+    let pl = plane(p, d);
+    let lo = pl.to_screen_f(pl.min as f32 - 0.5, pl.min as f32 - 0.5);
+    let hi = pl.to_screen_f(pl.max as f32 + 0.5, pl.max as f32 + 0.5);
+    let q = pl.to_screen(at);
+    let x = (q.x - w / 2.0).clamp(lo.x, hi.x - w);
+    let above = q.y - pl.unit * 0.62 - h;
+    let y = if above >= TOP_H + 8.0 { above } else { (q.y + pl.unit * 0.62).min(H - h - 6.0) };
+    let bx = Rect::new(x, y, w, h);
+    let opts = (0..n).map(|i| Rect::new(x + PAD + i as f32 * (bw + GAP), y + PAD + TITLE, bw, BH)).collect();
+    (bx, opts)
+}
+
+/// Üst panel yerleşimi (2. oyuncuda aynalı): (puan kutusu, düşman filosu kartı).
 fn top_rects(p: usize) -> (Rect, Rect) {
     if p == 0 {
         (Rect::new(16.0, 12.0, 236.0, 170.0), Rect::new(264.0, 12.0, 584.0, 170.0))
@@ -232,9 +256,14 @@ fn draw_saucer(c: &mut Canvas, q: V2, s: f32, a: f32) {
 fn scene_key(g: &Game) -> String {
     let mut k = format!("{:?}|{}", g.difficulty, g.state == State::Combat);
     for (p, pl) in g.players.iter().enumerate() {
-        k.push_str(&format!("|{p}:{}:{}:{}:{:?}", pl.score, pl.hits, pl.task_no, g.task(p)));
+        k.push_str(&format!("|{p}:{}:{}:{}:{}", pl.score, pl.hits, pl.marks.len(), pl.sunk()));
     }
     k
+}
+
+/// "2:05"
+fn clock(secs: u32) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 fn draw_play(c: &mut Canvas, g: &Game) {
@@ -254,8 +283,8 @@ fn draw_play(c: &mut Canvas, g: &Game) {
     let (x, y, w, h) = (860.0, 12.0, 200.0, 170.0);
     c.rrect(x, y, w, h, 22.0, mix(hex(0x020617), hex(0xB91C1C), pulse * 0.8));
     c.rrect_stroke(x, y, w, h, 22.0, 4.0, hex(if warn { RED } else { YELLOW }));
-    c.text_outline(&left.to_string(), x + w / 2.0, y + 70.0, 84.0, hex(WHITE), hex(INK), Align::Center);
-    c.text("saniye", x + w / 2.0, y + 138.0, 28.0, hexa(WHITE, 0.8), Align::Center);
+    c.text_outline(&clock(left), x + w / 2.0, y + 72.0, 70.0, hex(WHITE), hex(INK), Align::Center);
+    c.text("kalan süre", x + w / 2.0, y + 138.0, 26.0, hexa(WHITE, 0.8), Align::Center);
     let b = Buttons::get().menu;
     let armed = g.menu_armed > 0.0;
     c.rrect(b.x, b.y, b.w, b.h, 14.0, if armed { hexa(0xDC2626, 0.95) } else { hexa(0x1E293B, 0.95) });
@@ -268,7 +297,36 @@ fn draw_play(c: &mut Canvas, g: &Game) {
     }
 }
 
-/// Durağan: puan kutusu + gemi, hedef kartı, Usta'da kaynak noktası.
+/// Batan düşman gemisi: noktalarını kaplayan kapsül gövde.
+fn draw_wreck(c: &mut Canvas, pl: &Plane, s: &Ship) {
+    let (a, b) = (pl.to_screen(s.cells[0]), pl.to_screen(s.cells[s.len() - 1]));
+    let r = pl.unit * 0.36;
+    let (x0, y0) = (a.x.min(b.x) - r, a.y.min(b.y) - r);
+    let (w, h) = ((a.x - b.x).abs() + 2.0 * r, (a.y - b.y).abs() + 2.0 * r);
+    c.rrect(x0, y0, w, h, r, hexa(0x475569, 0.95));
+    c.rrect(x0 + 6.0, y0 + 6.0, w - 12.0, h - 12.0, r - 6.0, hexa(0x94A3B8, 0.9));
+    c.rrect_stroke(x0, y0, w, h, r, 4.0, hex(RED));
+    let m = v2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    c.circle(m.x, m.y, r * 0.45, hex(0x0EA5E9));
+}
+
+/// Kalıcı atış izi.
+fn draw_mark(c: &mut Canvas, pl: &Plane, at: P, hit: bool) {
+    let q = pl.to_screen(at);
+    let u = pl.unit;
+    if hit {
+        c.circle(q.x, q.y, u * 0.3, hex(0xEA580C));
+        c.circle(q.x, q.y, u * 0.19, hex(0xFDE047));
+        let r = u * 0.2;
+        c.line(q.x - r, q.y - r, q.x + r, q.y + r, 5.0, hex(0x7F1D1D));
+        c.line(q.x - r, q.y + r, q.x + r, q.y - r, 5.0, hex(0x7F1D1D));
+    } else {
+        c.ring(q.x, q.y, u * 0.2, 4.0, hexa(0x94A3B8, 0.9));
+        c.circle(q.x, q.y, 5.0, hexa(0x94A3B8, 0.9));
+    }
+}
+
+/// Durağan: puan kutusu + gemi, düşman filosu kartı, atış izleri, batan gemiler.
 fn draw_still(c: &mut Canvas, g: &Game, p: usize) {
     let pl = &g.players[p];
     let (body, light) = P_COLORS[p];
@@ -279,58 +337,63 @@ fn draw_still(c: &mut Canvas, g: &Game, p: usize) {
     let tx = sb.x + 156.0;
     c.text(P_NAMES[p], tx, sb.y + 26.0, 22.0, hex(light), Align::Center);
     let s = pl.score.to_string();
-    let spx = fit(c, &s, 58.0, 150.0);
+    let spx = fit(c, &s, 58.0, 124.0);
     c.text_outline(&s, tx, sb.y + 82.0, spx, hex(WHITE), hex(INK), Align::Center);
     c.text(&format!("İSABET {}", pl.hits), tx, sb.y + 140.0, 24.0, hex(GREEN), Align::Center);
-    // hedef kartı
-    let task = *g.task(p);
+    // düşman filosu kartı: her gemi uzunluğu kadar kutucuk, batan kırmızı
+    let ships = &pl.fleet.ships;
     c.rrect(cb.x, cb.y, cb.w, cb.h, 22.0, hexa(0x0B1225, 0.95));
     c.rrect_stroke(cb.x, cb.y, cb.w, cb.h, 22.0, 4.0, hex(light));
-    c.text(&format!("HEDEF KOORDİNAT KARTI · {}", pl.task_no + 1), cb.cx(), cb.y + 26.0, 22.0, hexa(0x7DD3FC, 0.9), Align::Center);
-    let (l1, l2) = task.lines();
-    match l2 {
-        None => {
-            let px = fit(c, &l1, 64.0, cb.w - 40.0);
-            c.text_outline(&l1, cb.cx(), cb.y + 100.0, px, hex(YELLOW), hex(INK), Align::Center);
+    c.text(&format!("DÜŞMAN FİLOSU · BATAN {}/{}", pl.sunk(), ships.len()), cb.cx(), cb.y + 28.0, 26.0, hexa(0x7DD3FC, 0.95), Align::Center);
+    let (cell, gap) = (40.0, 22.0);
+    let total: f32 = ships.iter().map(|s| s.len() as f32 * cell).sum::<f32>() + gap * (ships.len().max(1) - 1) as f32;
+    let mut x = cb.cx() - total / 2.0;
+    let y = cb.y + 66.0;
+    for s in ships {
+        let w = s.len() as f32 * cell;
+        let sunk = s.sunk();
+        for k in 0..s.len() {
+            let cx = x + k as f32 * cell;
+            c.rrect(cx + 3.0, y, cell - 6.0, cell, 8.0, if sunk { hex(0x7F1D1D) } else { hex(0x334155) });
+            c.rrect_stroke(cx + 3.0, y, cell - 6.0, cell, 8.0, 3.0, if sunk { hex(RED) } else { hexa(WHITE, 0.6) });
         }
-        Some(l2) => {
-            let px = fit(c, &l1, 40.0, cb.w - 40.0);
-            c.text_outline(&l1, cb.cx(), cb.y + 76.0, px, hex(YELLOW), hex(INK), Align::Center);
-            let px = fit(c, &l2, 36.0, cb.w - 40.0);
-            c.text_outline(&l2, cb.cx(), cb.y + 130.0, px, hex(WHITE), hex(INK), Align::Center);
+        if sunk {
+            c.line(x + 6.0, y + 4.0, x + w - 6.0, y + cell - 4.0, 5.0, hex(RED));
+            c.line(x + 6.0, y + cell - 4.0, x + w - 6.0, y + 4.0, 5.0, hex(RED));
         }
+        let name = s.name();
+        let npx = fit(c, name, 20.0, w + gap - 4.0);
+        c.text(name, x + w / 2.0, y + cell + 26.0, npx, if sunk { hex(RED) } else { hexa(WHITE, 0.85) }, Align::Center);
+        x += w + gap;
     }
-    // Usta: kaynak nokta ve simetri ekseni
+    // radar: batan gemiler, atış izleri
     let pln = plane(p, g.difficulty);
-    if let Some(src) = task.source() {
-        let glow = hexa(YELLOW, 0.35);
-        let (min, max) = (pln.min as f32 - 0.42, pln.max as f32 + 0.42);
-        match task {
-            Task::ReflectX(_) => {
-                let (a, b) = (pln.to_screen_f(min, 0.0), pln.to_screen_f(max, 0.0));
-                c.line(a.x, a.y, b.x, b.y, 14.0, glow);
-            }
-            Task::ReflectY(_) => {
-                let (a, b) = (pln.to_screen_f(0.0, min), pln.to_screen_f(0.0, max));
-                c.line(a.x, a.y, b.x, b.y, 14.0, glow);
-            }
-            Task::ReflectO(_) => {
-                let o = pln.to_screen((0, 0));
-                c.ring(o.x, o.y, 18.0, 6.0, glow);
-            }
-            _ => {}
-        }
-        let q = pln.to_screen(src);
-        c.ring(q.x, q.y, 16.0, 4.0, hex(0xE2E8F0));
-        c.circle(q.x, q.y, 6.0, hex(0xE2E8F0));
-        let lbl = fmt_p(src);
-        let (dx, align) = if src.0 > 2 { (-24.0, Align::Right) } else { (24.0, Align::Left) };
-        let dy = if src.1 > 3 { 30.0 } else { -30.0 };
-        c.text_outline(&lbl, q.x + dx, q.y + dy, 28.0, hex(0xE2E8F0), hex(INK), align);
+    for s in ships.iter().filter(|s| s.sunk()) {
+        draw_wreck(c, &pln, s);
+    }
+    for &(at, hit) in &pl.marks {
+        draw_mark(c, &pln, at, hit);
     }
 }
 
-/// Her karede: kilit, nişangah, lazer, patlama, puan, ileti.
+/// Nişangah: kesişimden geçen yatay/dikey çizgiler ve halka.
+fn draw_crosshair(c: &mut Canvas, pln: &Plane, at: P, p: usize) {
+    let (body, light) = P_COLORS[p];
+    let q = pln.to_screen(at);
+    let (a, b) = (pln.to_screen_f(at.0 as f32, pln.min as f32), pln.to_screen_f(at.0 as f32, pln.max as f32));
+    c.line(a.x, a.y, b.x, b.y, 4.0, hexa(light, 0.45));
+    let (a, b) = (pln.to_screen_f(pln.min as f32, at.1 as f32), pln.to_screen_f(pln.max as f32, at.1 as f32));
+    c.line(a.x, a.y, b.x, b.y, 4.0, hexa(light, 0.45));
+    let r = pln.unit * 0.36;
+    c.ring(q.x, q.y, r, 5.0, hex(body));
+    c.ring(q.x, q.y, r, 2.0, hex(WHITE));
+    for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        c.line(q.x + dx * r * 0.55, q.y + dy * r * 0.55, q.x + dx * r * 1.4, q.y + dy * r * 1.4, 5.0, hex(body));
+    }
+    c.circle(q.x, q.y, 5.0, hex(WHITE));
+}
+
+/// Her karede: kilit, nişangah, koordinat sorusu, lazer, patlama, puan, ileti.
 fn draw_live(c: &mut Canvas, g: &Game, p: usize) {
     let pl: &Player = &g.players[p];
     let pln = plane(p, g.difficulty);
@@ -343,21 +406,31 @@ fn draw_live(c: &mut Canvas, g: &Game, p: usize) {
         c.rrect(lo.x, hi.y, hi.x - lo.x, lo.y - hi.y, 24.0, hexa(0xDC2626, a));
         c.rrect_stroke(lo.x, hi.y, hi.x - lo.x, lo.y - hi.y, 24.0, 6.0, hexa(RED, 0.5 + 0.5 * blink));
     }
-    // nişangah
-    if let Some(aim) = pl.aim {
-        if let Some(at) = aim.at {
-            let q = pln.to_screen(at);
-            let (a, b) = (pln.to_screen_f(at.0 as f32, pln.min as f32), pln.to_screen_f(at.0 as f32, pln.max as f32));
-            c.line(a.x, a.y, b.x, b.y, 4.0, hexa(light, 0.45));
-            let (a, b) = (pln.to_screen_f(pln.min as f32, at.1 as f32), pln.to_screen_f(pln.max as f32, at.1 as f32));
-            c.line(a.x, a.y, b.x, b.y, 4.0, hexa(light, 0.45));
-            let r = pln.unit * 0.36;
-            c.ring(q.x, q.y, r, 5.0, hex(body));
-            c.ring(q.x, q.y, r, 2.0, hex(WHITE));
-            for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-                c.line(q.x + dx * r * 0.55, q.y + dy * r * 0.55, q.x + dx * r * 1.4, q.y + dy * r * 1.4, 5.0, hex(body));
-            }
-            c.circle(q.x, q.y, 5.0, hex(WHITE));
+    // koordinat hatasında doğru nokta ve gerçek koordinatı
+    if let (true, Some(f)) = (pl.lock > 0.0, pl.focus) {
+        let q = pln.to_screen(f);
+        let a = (pl.lock / LOCK).min(1.0);
+        c.ring(q.x, q.y, pln.unit * 0.36, 6.0, hexa(YELLOW, a));
+        let lbl = fmt_p(f);
+        let dy = if f.1 >= pln.max - 1 { pln.unit * 0.8 } else { -pln.unit * 0.8 };
+        c.text_outline(&lbl, q.x, q.y + dy, 40.0, hexa(YELLOW, a), hexa(INK, a), Align::Center);
+    }
+    if let Some(at) = pl.aim.and_then(|a| a.at) {
+        draw_crosshair(c, &pln, at, p);
+    }
+    // koordinat sorusu
+    if let Some(pick) = &pl.pick {
+        draw_crosshair(c, &pln, pick.at, p);
+        let (bx, opts) = pick_layout(p, g.difficulty, pick.at, pick.options.len());
+        c.rrect(bx.x, bx.y, bx.w, bx.h, 22.0, hexa(INK, 0.94));
+        c.rrect_stroke(bx.x, bx.y, bx.w, bx.h, 22.0, 4.0, hex(light));
+        c.text("Bu noktanın koordinatı? Seç ve ateş et!", bx.cx(), bx.y + 38.0, 28.0, hex(WHITE), Align::Center);
+        for (r, o) in opts.iter().zip(&pick.options) {
+            c.vgrad(r.x, r.y, r.w, r.h, 18.0, hex(body), mix(hex(body), hex(0x000000), 0.4));
+            c.rrect_stroke(r.x, r.y, r.w, r.h, 18.0, 3.0, hexa(WHITE, 0.9));
+            let s = fmt_p(*o);
+            let px = fit(c, &s, 46.0, r.w - 20.0);
+            c.text_outline(&s, r.cx(), r.cy(), px, hex(WHITE), hex(INK), Align::Center);
         }
     }
     // lazerler ve sonuçları
@@ -374,26 +447,22 @@ fn draw_live(c: &mut Canvas, g: &Game, p: usize) {
         let k = ((s.t - LASER) / (SHOT_LIFE - LASER)).clamp(0.0, 1.0);
         let a = 1.0 - k;
         let lbl = fmt_p(s.at);
-        if s.hit {
-            if k < 0.5 {
-                draw_saucer(c, q, pln.unit * 0.45, 1.0 - k * 2.0);
+        match s.outcome {
+            Outcome::Empty => {
+                c.ring(q.x, q.y, pln.unit * (0.2 + k * 0.6), 4.0, hexa(0xCBD5E1, a));
+                c.text_outline(&lbl, q.x, q.y - pln.unit * 0.8, 32.0, hexa(0xCBD5E1, a), hexa(INK, a), Align::Center);
             }
-            c.circle(q.x, q.y, pln.unit * (0.3 + k * 1.2), hexa(0xFDE047, 0.55 * a));
-            c.ring(q.x, q.y, pln.unit * (0.4 + k * 1.8), 6.0, hexa(0xFB923C, a));
-            for i in 0..10 {
-                let ang = i as f32 / 10.0 * TAU + 0.3;
-                let d = pln.unit * (0.3 + k * 1.6);
-                c.circle(q.x + ang.cos() * d, q.y + ang.sin() * d, 6.0 * a + 1.0, hexa(0xF97316, a));
+            Outcome::Hit(_) | Outcome::Sunk(_) => {
+                let big = if matches!(s.outcome, Outcome::Sunk(_)) { 1.8 } else { 1.0 };
+                c.circle(q.x, q.y, pln.unit * (0.3 + k * 1.2) * big, hexa(0xFDE047, 0.55 * a));
+                c.ring(q.x, q.y, pln.unit * (0.4 + k * 1.8) * big, 6.0, hexa(0xFB923C, a));
+                for i in 0..10 {
+                    let ang = i as f32 / 10.0 * TAU + 0.3;
+                    let d = pln.unit * (0.3 + k * 1.6) * big;
+                    c.circle(q.x + ang.cos() * d, q.y + ang.sin() * d, 6.0 * a + 1.0, hexa(0xF97316, a));
+                }
+                c.text_outline(&lbl, q.x, q.y - pln.unit * 0.8, 34.0, hexa(GREEN, a), hexa(INK, a), Align::Center);
             }
-            c.text_outline(&lbl, q.x, q.y - pln.unit * 0.8, 34.0, hexa(GREEN, a), hexa(INK, a), Align::Center);
-        } else {
-            let r = pln.unit * 0.3;
-            c.line(q.x - r, q.y - r, q.x + r, q.y + r, 8.0, hexa(RED, a));
-            c.line(q.x - r, q.y + r, q.x + r, q.y - r, 8.0, hexa(RED, a));
-            let w = c.text.measure(&lbl, 34.0) + 24.0;
-            let ly = q.y - pln.unit * 0.8;
-            c.rrect(q.x - w / 2.0, ly - 24.0, w, 48.0, 12.0, hexa(0x450A0A, 0.85 * a));
-            c.text_outline(&lbl, q.x, ly, 34.0, hexa(RED, a), hexa(INK, a), Align::Center);
         }
     }
     for (s, at, t) in &pl.popups {
@@ -405,9 +474,16 @@ fn draw_live(c: &mut Canvas, g: &Game, p: usize) {
         let a = (left / 0.3).min(1.0);
         let (bw, bh) = (820.0, if sub.is_empty() { 80.0 } else { 120.0 });
         let x = pln.center.x - bw / 2.0;
-        let y = lo.y - bh - 8.0;
+        // ileti, son nişan alınan noktanın (ve soru kutusunun) karşı yarısında durur
+        let low_focus = pl.focus.is_some_and(|f| pln.to_screen(f).y > pln.center.y);
+        let top = match &pl.pick {
+            Some(pk) => pick_layout(p, g.difficulty, pk.at, pk.options.len()).0.cy() > pln.center.y,
+            None => low_focus,
+        };
+        let y = if top { hi.y + 8.0 } else { lo.y - bh - 8.0 };
         if pl.lock > 0.0 {
-            c.text_outline("RADAR KİLİTLİ", pln.center.x, y - 30.0, 36.0, hexa(RED, a), hexa(INK, a), Align::Center);
+            let ly = if top { y + bh + 30.0 } else { y - 30.0 };
+            c.text_outline("RADAR KİLİTLİ", pln.center.x, ly, 36.0, hexa(RED, a), hexa(INK, a), Align::Center);
         }
         c.rrect(x, y, bw, bh, 20.0, hexa(INK, 0.85 * a));
         c.rrect_stroke(x, y, bw, bh, 20.0, 4.0, hexa(*col, a));
@@ -428,7 +504,7 @@ fn draw_countdown(c: &mut Canvas, t: f32) {
     let k = t.fract();
     let s = 1.4 - 0.4 * k.min(1.0);
     c.text_outline(&n.to_string(), W / 2.0, 600.0, 260.0 * s, hexa(YELLOW, 1.0 - k * 0.5), hex(INK), Align::Center);
-    c.text_outline("Hedef kartını oku, radarına dokun!", W / 2.0, 800.0, 50.0, hex(WHITE), hex(INK), Align::Center);
+    c.text_outline("Düşman filosu radarında gizli: nişan al, koordinatı seç, ateş et!", W / 2.0, 800.0, 46.0, hex(WHITE), hex(INK), Align::Center);
 }
 
 // ───────────────────────── maç sonu ─────────────────────────
@@ -439,22 +515,22 @@ fn draw_over(c: &mut Canvas, g: &Game, t: f32) {
         Some(w) => (format!("{} KAZANDI!", P_NAMES[w]), P_COLORS[w].0),
         None => ("BERABERE!".to_string(), 0x64748B),
     };
-    c.text_outline("SÜRE BİTTİ!", W / 2.0, 70.0, 56.0, hex(0xFF8C00), hex(INK), Align::Center);
+    let head = if g.finisher.is_some() { "DÜŞMAN FİLOSU YOK EDİLDİ!" } else { "SÜRE BİTTİ!" };
+    c.text_outline(head, W / 2.0, 70.0, 56.0, hex(0xFF8C00), hex(INK), Align::Center);
     c.text_outline(&title.0, W / 2.0, 160.0, 104.0, hex(YELLOW), hex(title.1), Align::Center);
     let d = g.difficulty;
-    c.text(&format!("Mod: {} ({})  ·  {} sn", d.label(), d.subtitle(), g.duration), W / 2.0, 245.0, 34.0, hexa(WHITE, 0.85), Align::Center);
+    c.text(&format!("Mod: {} ({})  ·  {} dk", d.label(), d.subtitle(), g.duration / 60), W / 2.0, 245.0, 34.0, hexa(WHITE, 0.85), Align::Center);
     for p in 0..2 {
         let pl = &g.players[p];
         let x = if p == 0 { W * 0.26 } else { W * 0.74 };
         let mut y = 330.0;
         c.text_outline(P_NAMES[p], x, y, 52.0, hex(P_COLORS[p].1), hex(INK), Align::Center);
         y += 80.0;
-        c.text_outline(&format!("{} hedef imha", pl.hits), x, y, 70.0, hex(WHITE), hex(INK), Align::Center);
+        c.text_outline(&format!("{}/{} gemi batırdı", pl.sunk(), pl.fleet.ships.len()), x, y, 66.0, hex(WHITE), hex(INK), Align::Center);
         y += 78.0;
         for row in [
-            format!("Puan: {}", pl.score),
-            format!("Iskalanan atış: {}", pl.misses),
-            format!("En uzun isabet serisi: {}", pl.best_streak),
+            format!("Puan: {}  ·  İsabet: {}  ·  Boş: {}", pl.score, pl.hits, pl.empties),
+            format!("Koordinat hatası: {}", pl.wrong),
         ] {
             c.text(&row, x, y, 36.0, hex(WHITE), Align::Center);
             y += 48.0;
@@ -462,11 +538,11 @@ fn draw_over(c: &mut Canvas, g: &Game, t: f32) {
         y += 14.0;
         let (advice, good) = g.end_message(p);
         c.text_outline(advice, x, y, 34.0, hex(if good { GREEN } else { 0xFF8C00 }), hex(INK), Align::Center);
-        if !pl.missed.is_empty() {
+        if !pl.mistakes.is_empty() {
             y += 46.0;
             c.text("Tekrar çalış:", x, y, 28.0, hexa(WHITE, 0.8), Align::Center);
             y += 38.0;
-            for m in pl.missed.iter().rev().take(3) {
+            for m in pl.mistakes.iter().rev().take(3) {
                 let px = fit(c, m, 26.0, 860.0);
                 c.text(m, x, y, px, hex(WHITE), Align::Center);
                 y += 34.0;
@@ -489,7 +565,7 @@ fn draw_menu(c: &mut Canvas, g: &Game) {
     c.background("menu", draw_menu_static);
     let b = Buttons::get();
     let rows = [
-        (b.duration, format!("SÜRE: {} sn", g.duration), 0x1E3A5F),
+        (b.duration, format!("SÜRE: {} dk", g.duration / 60), 0x1E3A5F),
         (b.mute, (if g.sound_on { "SES: AÇIK" } else { "SES: KAPALI" }).to_string(), if g.sound_on { 0x1C5A3E } else { 0x2A3140 }),
         (b.quit, "ÇIKIŞ".to_string(), 0xB91C1C),
     ];
@@ -512,7 +588,7 @@ fn draw_menu_static(c: &mut Canvas) {
     draw_ship(c, W - 110.0, 230.0, 60.0, 1);
     c.text_outline("UZAY GEMİSİ", W / 2.0, 100.0, 112.0, hex(WHITE), hex(0x0077FF), Align::Center);
     c.text_outline("Koordinat Savaşı", W / 2.0, 190.0, 56.0, hex(0xFFB74D), hex(INK), Align::Center);
-    c.text("Hedef kartındaki noktaya radarında dokun, lazerle vur!", W / 2.0, 270.0, 38.0, hex(0x7DD3FC), Align::Center);
+    c.text("Düşman filosu radarında gizli: nişan al, koordinatı seç, ateş et!", W / 2.0, 270.0, 36.0, hex(0x7DD3FC), Align::Center);
     c.text_outline("(x, y): önce x (yatay), sonra y (dikey)", W / 2.0, 340.0, 46.0, hex(YELLOW), hex(INK), Align::Center);
     let b = Buttons::get();
     let colors = [0x16A34A, 0x0284C7, 0x9333EA];
@@ -527,9 +603,16 @@ fn draw_menu_static(c: &mut Canvas) {
         c.text(d1, r.cx(), r.y + 198.0, 30.0, hexa(WHITE, 0.9), Align::Center);
         c.text(d2, r.cx(), r.y + 244.0, 30.0, hexa(WHITE, 0.9), Align::Center);
     }
-    c.text("Sol yarı 1. oyuncu (mavi), sağ yarı 2. oyuncu (turuncu). Parmağını kesişime koy, kaydırarak düzelt, kaldırınca ateş!", W / 2.0, 790.0, 28.0, hexa(WHITE, 0.9), Align::Center);
-    c.text("İsabet +100 puan ve yeni hedef. Yanlış nokta: atış kırmızıyla yazılır, radar 1 sn kilitlenir.", W / 2.0, 835.0, 28.0, hexa(WHITE, 0.9), Align::Center);
-    c.text("Süre bitince en çok hedef imha eden kazanır.", W / 2.0, 880.0, 28.0, hexa(WHITE, 0.9), Align::Center);
+    let rows = [
+        "Sol yarı 1. oyuncu (mavi), sağ yarı 2. oyuncu (turuncu); ikiniz aynı anda oynarsınız.",
+        "Parmağını kesişime koy, kaydırarak düzelt, kaldır; çıkan şıklardan doğru koordinatı seç.",
+        "İsabet olunca geminin devamını yatay ya da dikey komşu noktalarda ara (gemiler birbirine değmez).",
+        "Yanlış koordinat seçersen radar 1 sn kilitlenir. Düşman filosunu ilk batıran kazanır.",
+    ];
+    for (i, r) in rows.iter().enumerate() {
+        let px = fit(c, r, 28.0, W - 80.0);
+        c.text(r, W / 2.0, 772.0 + i as f32 * 42.0, px, hexa(WHITE, 0.9), Align::Center);
+    }
 }
 
 #[cfg(test)]
@@ -563,6 +646,32 @@ mod tests {
                 let lo = pl.to_screen_f(pl.min as f32 - 0.5, pl.min as f32 - 0.5);
                 let hi = pl.to_screen_f(pl.max as f32 + 0.5, pl.max as f32 + 0.5);
                 assert!(hi.x + 8.0 <= m.x || lo.x >= m.x + m.w + 8.0, "{d:?} {p}");
+            }
+        }
+    }
+
+    #[test]
+    fn soru_kutusu_oyuncunun_duzleminde() {
+        for d in Difficulty::ALL {
+            let (lo, hi) = d.range();
+            for p in 0..2 {
+                let pl = plane(p, d);
+                let a = pl.to_screen_f(pl.min as f32 - 0.5, pl.min as f32 - 0.5);
+                let b = pl.to_screen_f(pl.max as f32 + 0.5, pl.max as f32 + 0.5);
+                for x in lo..=hi {
+                    for y in lo..=hi {
+                        let (bx, opts) = pick_layout(p, d, (x, y), d.options());
+                        assert!(bx.x >= a.x - 0.5 && bx.x + bx.w <= b.x + 0.5, "{d:?} {p} ({x},{y})");
+                        assert!(bx.y >= TOP_H && bx.y + bx.h <= H, "{d:?} {p} ({x},{y})");
+                        // nişan noktasını örtmez
+                        let q = pl.to_screen((x, y));
+                        assert!(!bx.contains(q), "{d:?} {p} ({x},{y})");
+                        for r in &opts {
+                            assert!(r.w >= 160.0 && r.h >= 90.0);
+                            assert!(r.x >= bx.x && r.x + r.w <= bx.x + bx.w + 0.5);
+                        }
+                    }
+                }
             }
         }
     }

@@ -6,11 +6,15 @@
 için iki kişilik, bölünmüş ekran eğitsel oyun. Sol yarı 1. oyuncunun (mavi),
 sağ yarı 2. oyuncunun (turuncu); iki oyuncu aynı anda kendi yarısına dokunur.
 
-Her oyuncunun kendi radarı (koordinat düzlemi) vardır. Hedef kartındaki noktaya dokunulur, nişangah en yakın tam sayı kesişimine kilitlenir ve gemi ateş eder. Süre bitince en çok hedefi imha eden kazanır.
+Koordinat düzleminde **Amiral Battı**: her oyuncunun radarında rakibin gizli
+filosu vardır. Bir kesişime nişan alınır, parmak kalkınca o noktanın
+koordinatı şıklardan seçilir; doğruysa lazer ateşlenir: boş, isabet ya da
+battı. Rakip filosunu ilk batıran kazanır; süre biterse en çok gemi batıran.
 
-- Kolay: ilk bölge; Orta/Usta: dört bölge
-- Simetri ve öteleme görevleri
-- Iskalayınca yol gösteren ipucu ("x doğru, y yanlış…")
+- Kolay: ilk bölge (0…6), 3 gemi; Orta: dört bölge (−5…5), 4 gemi; Usta: zor şıklar (x/y yer değiştirme, işaret hataları)
+- Gemiler birbirine değmez; isabetten sonra devamı yatay ya da dikey komşu noktalarda aranır
+- Yanlış koordinatta doğrusu ve yol gösteren ipucu ("x ile y yer değiştirmiş…"), radar 1 sn kilitlenir
+- İki oyuncu sıra beklemeden aynı anda oynar; iki filo ayrı yerleşir (kopya çekilemez)
 - MENÜ ekranın altında ortada (iki kez dokunma); düğmeler kenarlarda
 - Çoklu dokunma: her parmak kendi yarısına yönlendirilir
 

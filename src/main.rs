@@ -1,5 +1,5 @@
 //! Uzay Gemisi Koordinat Savaşı: dokunmatik tahtalar için iki kişilik bölünmüş
-//! ekran kartezyen düzlem oyunu.
+//! ekran kartezyen düzlem oyunu (Amiral Battı kurallarıyla).
 //!
 //! Kullanım:
 //!   uzaygemisi                       tam ekran
@@ -7,7 +7,7 @@
 //!   uzaygemisi --onizleme DİZİN      pencere açmadan örnek kareleri PNG olarak yazar
 //!   uzaygemisi --anons-listesi       anons metinleri (tools/anons_uret.py için)
 //!
-//! Fare tek parmak gibi çalışır. Klavye: M ses, S süre (90/120), menüde 1 2 3,
+//! Fare tek parmak gibi çalışır. Klavye: M ses, S süre (3/5 dk), menüde 1 2 3,
 //! Enter tekrar oyna, Esc menü/çıkış, F11 tam ekran.
 //!
 //! Ses: efektler program içinde üretilir, anonslar hazır kayıtlardan
@@ -16,6 +16,7 @@
 
 mod canvas;
 mod cartesian;
+mod fleet;
 mod game;
 mod input;
 mod render;
@@ -299,9 +300,8 @@ fn seed() -> u64 {
 
 /// Pencere açmadan örnek oyun anlarını PNG olarak kaydeder.
 fn preview(dir: &str) -> Result<(), String> {
-    use cartesian::Task;
     use input::TouchEvent;
-    use render::plane;
+    use render::{pick_layout, plane};
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut canvas = Canvas::new(W as u32, H as u32, TextEngine::load()?);
     let step = |g: &mut Game, secs: f32| {
@@ -318,10 +318,46 @@ fn preview(dir: &str) -> Result<(), String> {
         println!("{path}");
         Ok(())
     };
-    let tap = |g: &mut Game, p: usize, id: u64, at: (i32, i32)| {
+    let aim = |g: &mut Game, p: usize, id: u64, at: (i32, i32)| {
         let pos = plane(p, g.difficulty).to_screen(at);
         g.touch(TouchEvent::Down { id, player: p, pos });
         g.touch(TouchEvent::Up { id });
+    };
+    // nişan al ve `want` şıkkını seç (yoksa doğrusunu)
+    let shoot_as = |g: &mut Game, p: usize, at: (i32, i32), want: Option<(i32, i32)>| {
+        aim(g, p, 500, at);
+        let Some(pk) = g.players[p].pick.clone() else { return };
+        let (_, opts) = pick_layout(p, g.difficulty, pk.at, pk.options.len());
+        let i = match want {
+            // istenen yanlış şık yoksa başka bir yanlış şık
+            Some(w) => pk.options.iter().position(|o| *o == w).or_else(|| pk.options.iter().position(|o| *o != at)).unwrap(),
+            None => pk.options.iter().position(|o| *o == at).unwrap(),
+        };
+        g.touch(TouchEvent::Down { id: 501, player: p, pos: canvas::v2(opts[i].cx(), opts[i].cy()) });
+        g.touch(TouchEvent::Up { id: 501 });
+    };
+    let shoot = |g: &mut Game, p: usize, at: (i32, i32)| shoot_as(g, p, at, None);
+    // filonun bir kısmını vur: her gemiden `k` nokta, ve birkaç boş atış
+    let play = |g: &mut Game, p: usize, per_ship: &[usize], empties: usize| {
+        let ships = g.players[p].fleet.ships.clone();
+        for (s, &k) in ships.iter().zip(per_ship) {
+            for &c in s.cells.iter().take(k) {
+                shoot(g, p, c);
+            }
+        }
+        let (lo, hi) = g.difficulty.range();
+        let mut n = 0;
+        'o: for x in (lo..=hi).rev() {
+            for y in lo..=hi {
+                if n >= empties {
+                    break 'o;
+                }
+                if (x + 2 * y).rem_euclid(5) == 0 && g.players[p].fleet.ship_at((x, y)).is_none() && !g.players[p].shot_at((x, y)) {
+                    shoot(g, p, (x, y));
+                    n += 1;
+                }
+            }
+        }
     };
     if std::env::var_os("UZAY_OLCUM").is_some() {
         let mut c3 = Canvas::new(W as u32, H as u32, TextEngine::load()?);
@@ -335,6 +371,7 @@ fn preview(dir: &str) -> Result<(), String> {
         for d in Difficulty::ALL {
             gm.start_match(d);
             step(&mut gm, game::COUNTDOWN + 1.0);
+            play(&mut gm, 1, &[2, 1, 2, 0], 8);
             let pl = plane(0, d);
             gm.touch(TouchEvent::Down { id: 1, player: 0, pos: pl.to_screen((1, 1)) });
             let t0 = Instant::now();
@@ -345,11 +382,11 @@ fn preview(dir: &str) -> Result<(), String> {
             eprintln!("{d:?} savaş (durağan): {:.2} ms/kare", t0.elapsed().as_secs_f64() * 1000.0 / 60.0);
             let t0 = Instant::now();
             for i in 0..60 {
-                // her kare nişan değişir, ara sıra atış: sahne yeniden çizilir
+                // her kare nişan değişir, ara sıra soru + atış: sahne yeniden çizilir
                 gm.touch(TouchEvent::Move { id: 1, pos: pl.to_screen(((i / 10) % 3, 1)) });
                 if i % 20 == 19 {
-                    let w = gm.task(1).answer();
-                    tap(&mut gm, 1, 50 + i as u64, w);
+                    let (lo, _) = d.range();
+                    shoot(&mut gm, 1, (lo + (i / 20) as i32, lo));
                 }
                 gm.update(1.0 / 60.0);
                 render::draw(&mut c3, &gm);
@@ -366,54 +403,50 @@ fn preview(dir: &str) -> Result<(), String> {
     step(&mut g, 1.4);
     save(&g, "02-geri-sayim")?;
     step(&mut g, game::COUNTDOWN);
-    // 1. oyuncu nişan alıyor, 2. oyuncu isabet ettirdi
-    let pl0 = plane(0, g.difficulty);
-    let w = g.task(1).answer();
-    tap(&mut g, 1, 2, w);
+    // Kolay: 1. oyuncu nişan alıyor, 2. oyuncu isabet ettirdi
+    play(&mut g, 1, &[1, 0, 0], 4);
+    step(&mut g, 2.0);
+    play(&mut g, 0, &[0, 0, 0], 3);
+    step(&mut g, 2.0);
+    let ship = g.players[1].fleet.ships[0].cells[1];
+    shoot(&mut g, 1, ship);
     step(&mut g, 0.1);
+    let pl0 = plane(0, g.difficulty);
     g.touch(TouchEvent::Down { id: 1, player: 0, pos: pl0.to_screen((2, 3)) });
     save(&g, "03-kolay-nisan-ve-lazer")?;
     step(&mut g, 0.3);
-    save(&g, "04-kolay-isabet")?;
     g.touch(TouchEvent::Up { id: 1 });
-    // Orta: ıskalama (x ile y yer değiştirmiş)
+    save(&g, "04-kolay-koordinat-sorusu-ve-isabet")?;
+    // Orta: batan gemi, koordinat hatası
     let mut o = Game::new(11);
     o.start_match(Difficulty::Orta);
     step(&mut o, game::COUNTDOWN + 1.0);
-    o.tasks[0] = Task::Point((-3, 4));
-    tap(&mut o, 0, 1, (4, -3));
-    let w = o.task(1).answer();
-    let pl1 = plane(1, o.difficulty);
-    o.touch(TouchEvent::Down { id: 2, player: 1, pos: pl1.to_screen_f(w.0 as f32 + 0.3, w.1 as f32 + 0.2) });
-    step(&mut o, 0.4);
-    save(&o, "05-orta-iskalama-ve-nisan")?;
-    // Usta: simetri ve öteleme
+    play(&mut o, 0, &[2, 3, 0, 1], 9);
+    play(&mut o, 1, &[4, 1, 0, 0], 12);
+    step(&mut o, 2.0);
+    shoot_as(&mut o, 0, (-3, 4), Some((4, -3)));
+    step(&mut o, 0.2);
+    aim(&mut o, 1, 9, (2, -2));
+    save(&o, "05-orta-batan-gemi-ve-koordinat-hatasi")?;
+    // Usta: 4 zor şık
     let mut u = Game::new(21);
     u.start_match(Difficulty::Usta);
     step(&mut u, game::COUNTDOWN + 1.0);
-    u.tasks[0] = Task::ReflectX((-2, 4));
-    u.tasks.push(Task::Translate((1, -2), -3, 4));
-    u.players[1].task_no = 1;
-    let pl1 = plane(1, u.difficulty);
-    u.touch(TouchEvent::Down { id: 3, player: 1, pos: pl1.to_screen((-2, 2)) });
-    save(&u, "06-usta-simetri-oteleme")?;
-    u.touch(TouchEvent::Up { id: 3 });
-    // maç sonu
+    play(&mut u, 0, &[1, 3, 2, 0], 10);
+    play(&mut u, 1, &[0, 3, 0, 2], 7);
+    step(&mut u, 2.0);
+    aim(&mut u, 0, 3, (-2, 4));
+    aim(&mut u, 1, 4, (3, -1));
+    save(&u, "06-usta-zor-siklar")?;
+    // maç sonu: 2. oyuncu filoyu yok etti
     let mut f = Game::new(9);
     f.start_match(Difficulty::Orta);
     step(&mut f, game::COUNTDOWN + 0.1);
-    for n in 0..7 {
-        let w = f.task(0).answer();
-        tap(&mut f, 0, 10 + n, w);
-        if n % 2 == 0 {
-            let w = f.task(1).answer();
-            tap(&mut f, 1, 30 + n, w);
-        }
-    }
-    f.tasks[f.players[1].task_no] = Task::Point((-3, 4));
-    tap(&mut f, 1, 99, (4, -3));
-    let rest = f.remaining + 3.0;
-    step(&mut f, rest);
+    play(&mut f, 0, &[4, 3, 0, 1], 10);
+    shoot_as(&mut f, 0, (-3, 4), Some((4, -3)));
+    step(&mut f, 1.2);
+    play(&mut f, 1, &[4, 3, 2, 2], 14);
+    step(&mut f, 3.0);
     save(&f, "07-mac-sonu")?;
     Ok(())
 }

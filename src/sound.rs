@@ -22,15 +22,20 @@ pub enum Sfx {
     Laser,
     /// Düşman gemisi patladı
     Boom,
-    /// Iskalama
+    /// Koordinat yanlış seçildi
     Wrong,
+    /// Boşluğa atış
+    Empty,
+    /// Gemi battı
+    Sink,
     Beep,
     Gong,
     Fanfare,
 }
 
 impl Sfx {
-    const ALL: [Sfx; 8] = [Sfx::Tap, Sfx::Tick, Sfx::Laser, Sfx::Boom, Sfx::Wrong, Sfx::Beep, Sfx::Gong, Sfx::Fanfare];
+    const ALL: [Sfx; 10] =
+        [Sfx::Tap, Sfx::Tick, Sfx::Laser, Sfx::Boom, Sfx::Wrong, Sfx::Empty, Sfx::Sink, Sfx::Beep, Sfx::Gong, Sfx::Fanfare];
 }
 
 /// Oyunun çalınmasını istediği ses.
@@ -46,7 +51,9 @@ pub const PHRASES: &[(&str, &str)] = &[
     ("İki", "iki"),
     ("Bir", "bir"),
     ("Başla!", "basla"),
-    ("Hatalı atış!", "hatali-atis"),
+    ("Hatalı koordinat!", "hatali-koordinat"),
+    ("Gemi batırıldı!", "gemi-batirildi"),
+    ("Filo yok edildi!", "filo-yok-edildi"),
     ("Süre bitti!", "sure-bitti"),
     ("Birinci oyuncu kazandı!", "kazandi-1-oyuncu"),
     ("İkinci oyuncu kazandı!", "kazandi-2-oyuncu"),
@@ -201,6 +208,23 @@ pub fn synth(s: Sfx) -> Vec<f32> {
                 v[k] = phase.sin() * (1.0 - x).powf(0.7) * (k as f32 / 60.0).min(1.0);
             }
             normalize(&mut v, 0.45);
+        }
+        Sfx::Empty => {
+            // "fıs": boşlukta sönen lazer
+            v = buf(0.35);
+            noise(&mut v, 0, 0.35, 1.0, 9.0, 0.05, &mut rng);
+            sweep(&mut v, 0, 620.0, 300.0, 1.0, 0.35, 10.0);
+            normalize(&mut v, 0.3);
+        }
+        Sfx::Sink => {
+            // batış: alçalan uzun gümbürtü + yükselen zafer çanı
+            v = buf(1.6);
+            sweep(&mut v, 0, 90.0, 28.0, 0.5, 1.0, 1.8);
+            noise(&mut v, 0, 1.2, 0.8, 2.5, 0.08, &mut rng);
+            for (f, st) in [(659.3, 0.35), (880.0, 0.5), (1318.5, 0.65)] {
+                tone(&mut v, at(st), 0.8, f, 0.5, 4.0, 0.2);
+            }
+            normalize(&mut v, 0.75);
         }
         Sfx::Beep => {
             v = buf(0.14);

@@ -1,5 +1,5 @@
 //! Kartezyen düzlem: ekran pikseli ↔ tam sayı `(i32, i32)` dönüşümü ve
-//! hedef (görev) üreteci.
+//! koordinat sorusunun şıkları.
 //!
 //! Dönüşüm iki adımdır:
 //!
@@ -11,8 +11,6 @@
 //!    parmakla rahat ulaşılsın diye), daha uzağı `None`.
 //!
 //! Böylece tahta çözünürlüğü ne olursa olsun aynı dokunuş aynı kesişime düşer.
-
-use std::fmt;
 
 use crate::canvas::{v2, V2};
 
@@ -82,7 +80,7 @@ pub fn fmt_p((x, y): P) -> String {
     format!("({x}, {y})")
 }
 
-// ───────────────────────── görevler ─────────────────────────
+// ───────────────────────── zorluk ─────────────────────────
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Difficulty {
@@ -106,15 +104,15 @@ impl Difficulty {
         match self {
             Difficulty::Kolay => "1. bölge",
             Difficulty::Orta => "4 bölge, negatifler",
-            Difficulty::Usta => "Simetri ve öteleme",
+            Difficulty::Usta => "4 bölge, zor şıklar",
         }
     }
 
     pub fn description(self) -> [&'static str; 2] {
         match self {
-            Difficulty::Kolay => ["Koordinatlar 0 … 6", "HEDEF: (4, 2)"],
-            Difficulty::Orta => ["Koordinatlar −5 … 5", "HEDEF: (−3, 4)"],
-            Difficulty::Usta => ["X/Y eksenine göre simetri", "öteleme: 3 sola, 4 yukarı"],
+            Difficulty::Kolay => ["Koordinatlar 0 … 6", "3 gemi · 3 şık"],
+            Difficulty::Orta => ["Koordinatlar −5 … 5", "4 gemi · 3 şık"],
+            Difficulty::Usta => ["Koordinatlar −5 … 5", "4 gemi · 4 şık (işaret, yer)"],
         }
     }
 
@@ -125,80 +123,34 @@ impl Difficulty {
             _ => (-5, 5),
         }
     }
-}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Task {
-    /// Doğrudan nokta.
-    Point(P),
-    /// X eksenine göre simetri: `(a, b) → (a, −b)`.
-    ReflectX(P),
-    /// Y eksenine göre simetri: `(a, b) → (−a, b)`.
-    ReflectY(P),
-    /// Orijine göre simetri: `(a, b) → (−a, −b)`.
-    ReflectO(P),
-    /// Öteleme: `(a, b) → (a + dx, b + dy)`.
-    Translate(P, i32, i32),
-}
-
-impl Task {
-    /// Vurulması gereken nokta.
-    pub fn answer(&self) -> P {
-        match *self {
-            Task::Point(p) => p,
-            Task::ReflectX((a, b)) => (a, -b),
-            Task::ReflectY((a, b)) => (-a, b),
-            Task::ReflectO((a, b)) => (-a, -b),
-            Task::Translate((a, b), dx, dy) => (a + dx, b + dy),
+    /// Filodaki gemilerin uzunlukları (nokta sayısı).
+    pub fn fleet(self) -> &'static [usize] {
+        match self {
+            Difficulty::Kolay => &[3, 2, 2],
+            _ => &[4, 3, 2, 2],
         }
     }
 
-    /// Dönüşümün kaynağı (düzlemde soluk işaretle gösterilir).
-    pub fn source(&self) -> Option<P> {
-        match *self {
-            Task::Point(_) => None,
-            Task::ReflectX(p) | Task::ReflectY(p) | Task::ReflectO(p) | Task::Translate(p, _, _) => Some(p),
+    /// Koordinat sorusundaki şık sayısı.
+    pub fn options(self) -> usize {
+        match self {
+            Difficulty::Usta => 4,
+            _ => 3,
         }
     }
 
-    /// Hedef kartının satırları.
-    pub fn lines(&self) -> (String, Option<String>) {
-        match *self {
-            Task::Point(p) => (format!("HEDEF: {}", fmt_p(p)), None),
-            Task::ReflectX(p) => (format!("{} noktasının", fmt_p(p)), Some("X eksenine göre simetriğini vur".into())),
-            Task::ReflectY(p) => (format!("{} noktasının", fmt_p(p)), Some("Y eksenine göre simetriğini vur".into())),
-            Task::ReflectO(p) => (format!("{} noktasının", fmt_p(p)), Some("orijine göre simetriğini vur".into())),
-            Task::Translate(p, dx, dy) => (format!("{} noktasını", fmt_p(p)), Some(format!("{} ötele", shift_words(dx, dy)))),
-        }
-    }
-
-    /// Kısa yazım (süre sonu "tekrar çalış" listesi için).
-    pub fn short(&self) -> String {
-        match *self {
-            Task::Point(p) => fmt_p(p),
-            Task::ReflectX(p) => format!("{} X-simetrisi", fmt_p(p)),
-            Task::ReflectY(p) => format!("{} Y-simetrisi", fmt_p(p)),
-            Task::ReflectO(p) => format!("{} orijin simetrisi", fmt_p(p)),
-            Task::Translate(p, dx, dy) => format!("{} öteleme ({dx:+}, {dy:+})", fmt_p(p)),
-        }
+    pub fn contains(self, (x, y): P) -> bool {
+        let (lo, hi) = self.range();
+        (lo..=hi).contains(&x) && (lo..=hi).contains(&y)
     }
 }
 
-/// "3 birim sola, 4 birim yukarı".
-pub fn shift_words(dx: i32, dy: i32) -> String {
-    let mut parts = Vec::new();
-    if dx != 0 {
-        parts.push(format!("{} birim {}", dx.abs(), if dx > 0 { "sağa" } else { "sola" }));
-    }
-    if dy != 0 {
-        parts.push(format!("{} birim {}", dy.abs(), if dy > 0 { "yukarı" } else { "aşağı" }));
-    }
-    parts.join(", ")
-}
+// ───────────────────────── koordinat şıkları ─────────────────────────
 
-/// Iskalamada öğretici ipucu: hangi bileşen yanlış?
-pub fn miss_hint(shot: P, want: P) -> &'static str {
-    let (sx, sy) = shot;
+/// Seçilen yanlış şık için öğretici ipucu: hangi bileşen yanlış?
+pub fn miss_hint(chosen: P, want: P) -> &'static str {
+    let (sx, sy) = chosen;
     let (wx, wy) = want;
     if (sx, sy) == (wy, wx) {
         "x ile y yer değiştirmiş! Önce x (yatay), sonra y (dikey)."
@@ -213,75 +165,38 @@ pub fn miss_hint(shot: P, want: P) -> &'static str {
     }
 }
 
-fn rand_in(rng: &mut fastrand::Rng, lo: i32, hi: i32) -> i32 {
-    rng.i32(lo..=hi)
-}
-
-fn kolay(rng: &mut fastrand::Rng) -> Task {
-    // (0, 0) çok kolay: çoğunlukla iki bileşeni de sıfırdan farklı nokta
-    let lo = if rng.f32() < 0.15 { 0 } else { 1 };
-    Task::Point((rand_in(rng, lo, 6), rand_in(rng, 1, 6)))
-}
-
-fn orta(rng: &mut fastrand::Rng) -> Task {
-    // dört bölgeyi eşit sıklıkta dolaş; ara sıra eksen üstünde nokta
-    let nz = |rng: &mut fastrand::Rng| rand_in(rng, 1, 5) * if rng.bool() { 1 } else { -1 };
-    let (mut x, mut y) = (nz(rng), nz(rng));
-    if rng.f32() < 0.15 {
-        if rng.bool() {
-            x = 0
-        } else {
-            y = 0
+/// "Bu noktanın koordinatı?" sorusunun şıkları: doğru cevap ve çeldiriciler,
+/// karışık sırada. Çeldiriciler tipik hatalardır: x ile y'nin yer değiştirmesi,
+/// işaret hatası, bir birim kayma. Hepsi düzlemin içindedir ve birbirinden farklıdır.
+pub fn choices(at: P, d: Difficulty, rng: &mut fastrand::Rng) -> Vec<P> {
+    let (x, y) = at;
+    let n = d.options();
+    let mut tricky: Vec<P> = vec![(y, x), (-x, y), (x, -y), (-x, -y), (-y, -x)];
+    let mut near: Vec<P> = vec![(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1), (y + 1, x), (y, x + 1)];
+    rng.shuffle(&mut tricky);
+    rng.shuffle(&mut near);
+    let ok = |p: &P, v: &Vec<P>| *p != at && d.contains(*p) && !v.contains(p);
+    let mut out = vec![at];
+    // Kolay ve Orta'da bir zor çeldirici + yakın komşular; Usta'da hepsi zor
+    let hard = if d == Difficulty::Usta { n - 1 } else { 1 };
+    for p in &tricky {
+        if out.len() > hard {
+            break;
+        }
+        if ok(p, &out) {
+            out.push(*p);
         }
     }
-    Task::Point((x, y))
-}
-
-fn usta(rng: &mut fastrand::Rng) -> Task {
-    let nz = |rng: &mut fastrand::Rng| rand_in(rng, 1, 5) * if rng.bool() { 1 } else { -1 };
-    loop {
-        let p = (nz(rng), nz(rng));
-        let t = match rng.u32(0..8) {
-            0 | 1 => Task::ReflectX(p),
-            2 | 3 => Task::ReflectY(p),
-            4 => Task::ReflectO(p),
-            _ => {
-                let (dx, dy) = (rand_in(rng, -4, 4), rand_in(rng, -4, 4));
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                Task::Translate(p, dx, dy)
-            }
-        };
-        let a = t.answer();
-        if (-5..=5).contains(&a.0) && (-5..=5).contains(&a.1) && a != p {
-            return t;
+    for p in near.iter().chain(tricky.iter()) {
+        if out.len() >= n {
+            break;
+        }
+        if ok(p, &out) {
+            out.push(*p);
         }
     }
-}
-
-/// Yeni hedef; aynı nokta art arda gelmez.
-pub fn next_task(diff: Difficulty, prev: Option<&Task>, rng: &mut fastrand::Rng) -> Task {
-    loop {
-        let t = match diff {
-            Difficulty::Kolay => kolay(rng),
-            Difficulty::Orta => orta(rng),
-            Difficulty::Usta => usta(rng),
-        };
-        if prev.is_none_or(|p| p.answer() != t.answer()) {
-            return t;
-        }
-    }
-}
-
-impl fmt::Display for Task {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (a, b) = self.lines();
-        match b {
-            Some(b) => write!(f, "{a} {b}"),
-            None => write!(f, "{a}"),
-        }
-    }
+    rng.shuffle(&mut out);
+    out
 }
 
 #[cfg(test)]
@@ -341,38 +256,25 @@ mod tests {
     }
 
     #[test]
-    fn donusumler() {
-        assert_eq!(Task::ReflectX((-2, 4)).answer(), (-2, -4));
-        assert_eq!(Task::ReflectY((-2, 4)).answer(), (2, 4));
-        assert_eq!(Task::ReflectO((-2, 4)).answer(), (2, -4));
-        assert_eq!(Task::Translate((1, -2), -3, 4).answer(), (-2, 2));
-        assert_eq!(shift_words(-3, 4), "3 birim sola, 4 birim yukarı");
-        assert_eq!(shift_words(2, 0), "2 birim sağa");
-        assert_eq!(Task::Translate((1, -2), -3, 4).lines().1.unwrap(), "3 birim sola, 4 birim yukarı ötele");
-        assert_eq!(Task::Point((-3, 4)).lines().0, "HEDEF: (-3, 4)");
-    }
-
-    #[test]
-    fn uretec_araliklari() {
-        let mut rng = fastrand::Rng::with_seed(9);
+    fn siklar_dogruyu_icerir_ve_farkli() {
+        let mut rng = fastrand::Rng::with_seed(5);
         for d in Difficulty::ALL {
             let (lo, hi) = d.range();
-            let mut prev: Option<Task> = None;
-            for _ in 0..500 {
-                let t = next_task(d, prev.as_ref(), &mut rng);
-                let a = t.answer();
-                assert!((lo..=hi).contains(&a.0) && (lo..=hi).contains(&a.1), "{d:?} {t:?}");
-                if let Some(s) = t.source() {
-                    assert!((lo..=hi).contains(&s.0) && (lo..=hi).contains(&s.1));
-                    assert_ne!(s, a);
+            for x in lo..=hi {
+                for y in lo..=hi {
+                    let c = choices((x, y), d, &mut rng);
+                    assert_eq!(c.len(), d.options(), "{d:?} ({x}, {y})");
+                    assert_eq!(c.iter().filter(|p| **p == (x, y)).count(), 1);
+                    for (i, p) in c.iter().enumerate() {
+                        assert!(d.contains(*p));
+                        assert!(!c[i + 1..].contains(p));
+                    }
                 }
-                if let Some(p) = prev {
-                    assert_ne!(p.answer(), a);
-                }
-                assert_eq!(d == Difficulty::Usta, t.source().is_some());
-                prev = Some(t);
             }
         }
+        // Usta'da yer değiştirme ya da işaret çeldiricisi mutlaka var
+        let c = choices((-3, 4), Difficulty::Usta, &mut rng);
+        assert!(c.iter().filter(|p| [(4, -3), (3, 4), (-3, -4), (3, -4), (-4, 3)].contains(p)).count() >= 3);
     }
 
     #[test]

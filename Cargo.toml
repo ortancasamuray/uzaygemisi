@@ -2,7 +2,7 @@
 name = "uzaygemisi"
 version = "0.1.0"
 edition = "2021"
-description = "Uzay Gemisi Koordinat Savaşı: dokunmatik tahtalar için iki kişilik kartezyen düzlem oyunu"
+description = "Uzay Gemisi Koordinat Savaşı: dokunmatik tahtalar için iki kişilik, koordinat düzleminde Amiral Battı oyunu"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/ortancasamuray/uzaygemisi"
 
@@ -30,7 +30,7 @@ maintainer = "Bacak Desktop Project <bilgi@anadolupanteri.org.tr>"
 copyright  = "2026, Bacak Desktop Project"
 section    = "games"
 priority   = "optional"
-extended-description = "BacakOS için iki kişilik analitik geometri oyunu. Etkileşimli tahtada ekran ikiye bölünür; her oyuncunun kendi radarı (kartezyen koordinat düzlemi) vardır. Hedef kartındaki noktaya (ör. (-3, 4)) parmakla dokunulur, nişangah en yakın tam sayı kesişimine kilitlenir ve lazer ateşlenir; isabet +100 puan ve yeni hedef, yanlış nokta radarı 1 saniye kilitler. Kolay (1. bölge, 0-6), Orta (dört bölge, -5..5) ve Usta (X/Y eksenine ve orijine göre simetri, öteleme) modları; 90 ya da 120 saniyelik maçlar."
+extended-description = "BacakOS için iki kişilik analitik geometri oyunu, Amiral Battı kurallarıyla. Etkileşimli tahtada ekran ikiye bölünür; her oyuncunun radarında (kartezyen koordinat düzlemi) rakibin gizli filosu vardır. Oyuncu bir kesişime nişan alır, o noktanın koordinatını şıklardan seçer; doğruysa lazer ateşlenir: boş, isabet ya da battı. Yanlış koordinat doğrusunu ve ipucunu gösterir, radarı 1 saniye kilitler. Rakip filosunu ilk batıran kazanır. Kolay (1. bölge, 0-6, 3 gemi), Orta (dört bölge, -5..5, 4 gemi) ve Usta (x/y yer değiştirme ve işaret çeldiricili 4 şık) modları; 3 ya da 5 dakikalık maçlar."
 depends    = "$auto, libwayland-client0, libxkbcommon0, fonts-dejavu-core, pipewire-alsa | libasound2-plugins"
 suggests   = "espeak-ng"
 assets = [
